@@ -8,6 +8,7 @@ import { normalizeRoundtableRegistration } from '../../src/modules/roundtable/ro
 import { normalizeSurveySubmission } from '../../src/modules/survey/submissionValidation.js'
 import { LATEST_SURVEY_VERSION as SURVEY_VERSION } from '../../src/modules/survey/surveyEditions.js'
 import { PgSurveyRepository } from '../../src/modules/survey/surveyRepository.js'
+import { PgSurveySourceRepository } from '../../src/modules/surveySources/surveySourceRepository.js'
 import { PgWebinarRepository } from '../../src/modules/webinar/webinarRepository.js'
 import { normalizeWebinarRegistration } from '../../src/modules/webinar/webinarValidation.js'
 import { databaseReachable, openRollbackDb, type RollbackDb } from './rollbackDb.js'
@@ -244,6 +245,41 @@ describe.skipIf(!reachable)('admin queries on the local database (rolled back)',
   it('answers 404 for an id that does not exist', async () => {
     await expect(admin.getSubmission(randomUUID())).rejects.toMatchObject({ code: 'submission_not_found', statusCode: 404 })
     await expect(admin.getWebinarRegistration(randomUUID())).rejects.toMatchObject({ code: 'webinar_registration_not_found' })
+  })
+
+  it('splits an invitation source\'s count in the chosen quarter by the language the survey was taken in', async () => {
+    const code = `db-test-${randomUUID().slice(0, 8)}`
+    const created = await db.pool.query<{ id: string }>('INSERT INTO public.cwi_survey_sources (code, name) VALUES ($1, $2) RETURNING id', [code, 'DB test language'])
+    const sourceId = created.rows[0]!.id
+    const sources = new PgSurveySourceRepository(db.pool)
+    const before = await sources.list(SURVEY_VERSION)
+
+    async function submit(language: 'en' | 'vi', sourceCode: string | null) {
+      const submission = normalizeSurveySubmission({
+        answers: surveyAnswers(),
+        language,
+        participant: { companyName: 'Công ty Thử nghiệm', email, fullName: 'Người Thử Nghiệm', phone: '0901234567', position: 'CEO' },
+        privacyConsent: 'yes',
+        sourceCode,
+        submissionStatus: 'full_private_report',
+        surveyVersion: SURVEY_VERSION,
+      }, `dbtest:${randomUUID()}`)
+      return new PgSurveyRepository(db.pool).createSubmission(submission, meta, null)
+    }
+
+    await submit('en', code)
+    await submit('vi', code)
+    await submit('vi', code)
+    // Another quarter: counted in the total, not in this quarter.
+    const other = await submit('en', code)
+    await db.pool.query("UPDATE public.cwi_survey_submissions SET survey_version = '2026Q3' WHERE id = $1", [other.id])
+    await submit('en', null)
+
+    const list = await sources.list(SURVEY_VERSION)
+    expect(list.items.find((item) => item.id === sourceId)).toMatchObject({ submissionCount: 3, submissionCountsByLanguage: { en: 1, vi: 2 }, totalSubmissionCount: 4 })
+    expect(list.unattributedByLanguage).toEqual({ en: before.unattributedByLanguage.en + 1, vi: before.unattributedByLanguage.vi })
+    expect((await sources.list(null)).items.find((item) => item.id === sourceId)!.submissionCountsByLanguage).toEqual({ en: 2, vi: 2 })
+    for (const item of list.items) expect(item.submissionCountsByLanguage.en + item.submissionCountsByLanguage.vi).toBe(item.submissionCount)
   })
 })
 

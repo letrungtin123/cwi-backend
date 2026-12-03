@@ -21,6 +21,8 @@ export type SurveySource = {
   note: string | null
   // Submissions in the selected survey quarter (all quarters when none is selected).
   submissionCount: number
+  // submissionCount split by the language the survey was taken in.
+  submissionCountsByLanguage: SubmissionCountsByLanguage
   // Submissions per survey quarter, e.g. { "2026Q3": 2, "2026Q4": 5 }.
   submissionCountsByVersion: Record<string, number>
   // Submissions in every quarter; a source can only be deleted while this is 0.
@@ -29,10 +31,15 @@ export type SurveySource = {
   updatedBy: AdminPerson | null
 }
 
+// Submissions by the language the survey was taken in (the language shown when it was sent,
+// not the link that was opened).
+export type SubmissionCountsByLanguage = { en: number; vi: number }
+
 export type SurveySourceList = {
   items: SurveySource[]
   // Submissions in the same quarter that came with no source link.
   unattributedSubmissions: number
+  unattributedByLanguage: SubmissionCountsByLanguage
   unattributedByVersion: Record<string, number>
 }
 
@@ -59,6 +66,8 @@ type SurveySourceRow = {
   name: string
   note: string | null
   submission_count: number
+  submission_count_en: number
+  submission_count_vi: number
   submission_counts_by_version: Record<string, number> | null
   total_submission_count: number
   updated_at: Date
@@ -87,6 +96,8 @@ const sourceSelect = `
     updater.display_name AS updated_by_name,
     coalesce(updater.email, source.updated_by_email) AS updated_by_email,
     count(s.id)::int AS submission_count,
+    count(s.id) FILTER (WHERE s.language = 'en')::int AS submission_count_en,
+    count(s.id) FILTER (WHERE s.language = 'vi')::int AS submission_count_vi,
     max(s.submitted_at) AS last_submitted_at,
     (
       SELECT count(*)::int
@@ -127,6 +138,7 @@ function mapSource(row: SurveySourceRow): SurveySource {
     name: row.name,
     note: row.note,
     submissionCount: row.submission_count,
+    submissionCountsByLanguage: { en: row.submission_count_en, vi: row.submission_count_vi },
     submissionCountsByVersion: row.submission_counts_by_version ?? {},
     totalSubmissionCount: row.total_submission_count,
     updatedAt: row.updated_at.toISOString(),
@@ -170,8 +182,10 @@ export class PgSurveySourceRepository {
         ORDER BY source.is_active DESC, source.created_at DESC, source.id DESC`,
         [surveyVersion],
       ),
-      this.pool.query<{ total: number }>(
-        `SELECT count(*)::int AS total
+      this.pool.query<{ en: number; total: number; vi: number }>(
+        `SELECT count(*)::int AS total,
+          count(*) FILTER (WHERE language = 'en')::int AS en,
+          count(*) FILTER (WHERE language = 'vi')::int AS vi
         FROM public.cwi_survey_submissions
         WHERE survey_source_id IS NULL
           AND ($1::text IS NULL OR survey_version = $1)`,
@@ -186,6 +200,7 @@ export class PgSurveySourceRepository {
     ])
     return {
       items: sources.rows.map(mapSource),
+      unattributedByLanguage: { en: unattributed.rows[0]?.en ?? 0, vi: unattributed.rows[0]?.vi ?? 0 },
       unattributedByVersion: Object.fromEntries(unattributedByVersion.rows.map((row) => [row.survey_version, row.total])),
       unattributedSubmissions: unattributed.rows[0]?.total ?? 0,
     }
