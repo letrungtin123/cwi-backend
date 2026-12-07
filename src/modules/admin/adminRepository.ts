@@ -4,7 +4,7 @@ import { HttpError } from '../../http/errors.js'
 import { surveyTextEn } from '../survey/surveyQuestionsEn.js'
 
 import type { SubmissionListItem, SubmissionDetail, SubmissionListFilters, CursorPage, SubmissionStats, RoundtableRegistrationListItem, RoundtableRegistrationDetail, RoundtableRegistrationFilters, RoundtableRegistrationStats, WebinarRegistrationListItem, WebinarRegistrationDetail, WebinarRegistrationFilters, WebinarRegistrationStats } from './adminTypes.js'
-import { submissionSelect, roundtableSelect, webinarSelect, toIso, mapListItem, mapRoundtableRegistration, mapRoundtableRegistrationDetail, toNumber, appendLatestReportStatusFilter, appendFailedEmailFilter, appendSourceFilter } from './adminQueries.js'
+import { submissionSelect, roundtableSelect, webinarSelect, toIso, mapListItem, mapRoundtableRegistration, mapRoundtableRegistrationDetail, toNumber, appendLatestReportStatusFilter, appendFailedEmailFilter, appendRoundtableSourceFilter, appendSourceFilter } from './adminQueries.js'
 import type { SubmissionRow, AnswerRow, RoundtableRow, StatsRow, RoundtableRegistrationRow, RoundtableStatsRow } from './adminQueries.js'
 
 export * from './adminTypes.js'
@@ -54,6 +54,8 @@ export class PgAdminRepository {
       params.push(filters.quarter)
       where.push('r.quarter = $' + params.length)
     }
+
+    appendRoundtableSourceFilter(where, params, filters.sourceId)
 
     if (filters.search) {
       params.push('%' + filters.search + '%')

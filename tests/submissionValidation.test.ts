@@ -475,6 +475,22 @@ describe('normalizeRoundtableRegistration', () => {
   it('does not let the client choose the quarter', () => {
     expectHttpErrorCode(() => normalizeRoundtableRegistration({ ...roundtablePayload, quarter: '2026Q3' }, null), 'invalid_roundtable_payload')
   })
+
+  it('keeps the form language and the remembered invitation source code out of the payload hash', () => {
+    const plain = normalizeRoundtableRegistration(roundtablePayload, 'roundtable-key-1')
+    const withSource = normalizeRoundtableRegistration({ ...roundtablePayload, language: 'en', sourceCode: 'VCCI-HCM' }, 'roundtable-key-1')
+
+    expect(plain).toMatchObject({ language: null, sourceCode: null })
+    expect(withSource).toMatchObject({ language: 'en', sourceCode: 'vcci-hcm' })
+    // A retry from a page opened before these fields were sent must still match.
+    expect(withSource.payloadHash).toBe(plain.payloadHash)
+  })
+
+  it('ignores an invalid source code but refuses an unknown language', () => {
+    expect(normalizeRoundtableRegistration({ ...roundtablePayload, sourceCode: 'not a code!' }, null).sourceCode).toBeNull()
+    expect(normalizeRoundtableRegistration({ ...roundtablePayload, sourceCode: 42 }, null).sourceCode).toBeNull()
+    expectHttpErrorCode(() => normalizeRoundtableRegistration({ ...roundtablePayload, language: 'fr' }, null), 'invalid_roundtable_payload')
+  })
 })
 
 describe('normalizeRoundtableEventUpdate', () => {

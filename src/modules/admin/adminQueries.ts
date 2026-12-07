@@ -73,10 +73,13 @@ export type RoundtableRegistrationRow = {
   email: string
   full_name: string
   id: string
+  invitation_source_id: string | null
+  invitation_source_name: string | null
   position: string | null
   phone: string | null
   quarter: string | null
   registered_at: Date
+  registration_language: string | null
   speaker_question: string | null
   report_generation_paused: boolean | null
   report_job_id: string | null
@@ -167,6 +170,9 @@ export const roundtableSelect = `
     r.client_meta,
     r.user_agent,
     r.survey_submission_idempotency_key,
+    r.survey_source_id AS invitation_source_id,
+    invitation_source.name AS invitation_source_name,
+    r.language AS registration_language,
     s.id AS submission_id,
     s.full_name AS submission_full_name,
     s.email AS submission_email,
@@ -183,6 +189,7 @@ export const roundtableSelect = `
     COALESCE(report.last_error_message, report.error_message) AS report_last_error_message,
     ${reportGenerationPausedSql('s')} AS report_generation_paused
   FROM public.cwi_roundtable_registrations AS r
+  LEFT JOIN public.cwi_survey_sources AS invitation_source ON invitation_source.id = r.survey_source_id
   LEFT JOIN public.cwi_survey_submissions AS s ON s.id = r.submission_id
   LEFT JOIN LATERAL (
     SELECT id, status, updated_at, pdf_storage_path, last_error_message, error_message
@@ -193,7 +200,8 @@ export const roundtableSelect = `
   ) AS report ON true
 `
 
-// Webinar registrations share the roundtable list query except for these three spots. Fail at
+// Webinar registrations share the roundtable list query except for these spots (Webinar has no
+// quarter, invitation source or language). Fail at
 // start-up if the roundtable SQL changes so that one of them no longer applies, instead of
 // silently querying the wrong table or columns.
 function replaceOrThrow(sql: string, search: string, replacement: string) {
@@ -204,6 +212,10 @@ function replaceOrThrow(sql: string, search: string, replacement: string) {
 export const webinarSelect = [
   ['NULL::text AS speaker_question', 'r.speaker_question'],
   ['r.quarter,', 'NULL::text AS quarter,'],
+  ['r.survey_source_id AS invitation_source_id', 'NULL::uuid AS invitation_source_id'],
+  ['invitation_source.name AS invitation_source_name', 'NULL::text AS invitation_source_name'],
+  ['r.language AS registration_language', 'NULL::text AS registration_language'],
+  ['  LEFT JOIN public.cwi_survey_sources AS invitation_source ON invitation_source.id = r.survey_source_id\n', ''],
   ['public.cwi_roundtable_registrations', 'public.cwi_webinar_registrations'],
 ].reduce((sql, [search, replacement]) => replaceOrThrow(sql, search!, replacement!), roundtableSelect)
 
@@ -391,6 +403,8 @@ export function mapRoundtableRegistration(row: RoundtableRegistrationRow): Round
     email: row.email,
     fullName: row.full_name,
     id: row.id,
+    invitationSource: row.invitation_source_id ? { id: row.invitation_source_id, name: row.invitation_source_name ?? '' } : null,
+    language: row.registration_language === 'en' || row.registration_language === 'vi' ? row.registration_language : null,
     linkedSubmission: mapRoundtableLinkedSubmission(row),
     phone: row.phone,
     position: row.position,
@@ -445,11 +459,20 @@ export function appendFailedEmailFilter(where: string[]) {
 }
 
 export function appendSourceFilter(where: string[], params: unknown[], sourceId: SubmissionSourceFilter | null | undefined) {
+  appendSourceColumnFilter('s.survey_source_id', where, params, sourceId)
+}
+
+// Roundtable registrations by invitation source. Shared with the Excel export.
+export function appendRoundtableSourceFilter(where: string[], params: unknown[], sourceId: SubmissionSourceFilter | null | undefined) {
+  appendSourceColumnFilter('r.survey_source_id', where, params, sourceId)
+}
+
+function appendSourceColumnFilter(column: string, where: string[], params: unknown[], sourceId: SubmissionSourceFilter | null | undefined) {
   if (!sourceId) return
   if (sourceId === 'none') {
-    where.push('s.survey_source_id IS NULL')
+    where.push(column + ' IS NULL')
     return
   }
   params.push(sourceId)
-  where.push('s.survey_source_id = $' + params.length + '::uuid')
+  where.push(column + ' = $' + params.length + '::uuid')
 }

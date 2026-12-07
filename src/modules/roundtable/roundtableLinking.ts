@@ -72,6 +72,8 @@ export async function findLatestSubmissionByEmail(client: pg.PoolClient, email: 
   return result.rows[0] ?? null
 }
 
+// A registration made without an invitation source takes the source of the submission it is
+// linked to; one that has a source keeps it. Same for the language when it is not known.
 export async function linkRoundtableIfUnlinked(client: pg.PoolClient, row: RoundtableRow, submissionId: string | null) {
   if (row.submission_id || !submissionId) return row
 
@@ -80,6 +82,8 @@ export async function linkRoundtableIfUnlinked(client: pg.PoolClient, row: Round
     UPDATE public.cwi_roundtable_registrations
     SET submission_id = $1,
         linked_at = COALESCE(linked_at, now()),
+        survey_source_id = COALESCE(survey_source_id, (SELECT linked.survey_source_id FROM public.cwi_survey_submissions AS linked WHERE linked.id = $1)),
+        language = COALESCE(language, (SELECT linked.language FROM public.cwi_survey_submissions AS linked WHERE linked.id = $1)),
         updated_at = now()
     WHERE id = $2
       AND submission_id IS NULL

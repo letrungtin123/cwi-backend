@@ -172,7 +172,7 @@ function addOverview(workbook: ExcelJS.stream.xlsx.WorkbookWriter, job: ClaimedE
     ['Trạng thái lọc', filters.status ? statusLabel(filters.status) : 'Tất cả trạng thái'],
     ...(job.dataset === 'submissions' ? [['Quý khảo sát', filters.surveyVersion ?? 'Tất cả quý'] as CellValue[]] : []),
     ...(job.dataset === 'roundtable' ? [['Quý Roundtable', filters.quarter ?? 'Tất cả quý'] as CellValue[]] : []),
-    ...(job.dataset === 'submissions' ? [['Nguồn mời', sourceFilterLabel] as CellValue[]] : []),
+    ...(job.dataset !== 'webinar' ? [['Nguồn mời', sourceFilterLabel] as CellValue[]] : []),
     ...(job.dataset === 'submissions' ? [['Đăng ký Roundtable', filters.roundtableRegistered === undefined ? 'Tất cả' : yesNo(filters.roundtableRegistered)] as CellValue[]] : []),
     ['Tình trạng liên kết', filters.linkStatus === undefined ? 'Tất cả' : filters.linkStatus === 'linked' ? 'Đã khảo sát' : 'Đăng ký riêng'],
     ['Từ khóa tìm kiếm', filters.search ? sanitizeExcelCell(filters.search) : 'Không lọc'],
@@ -234,7 +234,8 @@ const linkedSubmissionHeaders = ['Tình trạng', 'Thời gian đăng ký', 'Tr�
 const linkedSubmissionWidths = [18, 20, 34, 22, 24, 30, 24, 15, 18, 22]
 
 // Both registration types collect phone and company (empty for older
-// Roundtable rows). Roundtable adds its quarter; Webinar adds a speaker question.
+// Roundtable rows). Roundtable adds its quarter and invitation source; Webinar
+// adds a speaker question.
 export function eventRegistrationColumns(dataset: EventRegistrationDataset) {
   if (dataset === 'webinar') {
     return {
@@ -243,8 +244,8 @@ export function eventRegistrationColumns(dataset: EventRegistrationDataset) {
     }
   }
   return {
-    headers: ['Quý Roundtable', 'Họ tên', 'Email', 'Số điện thoại', 'Chức vụ', 'Công ty', ...linkedSubmissionHeaders],
-    widths: [16, 24, 30, 18, 24, 30, ...linkedSubmissionWidths],
+    headers: ['Quý Roundtable', 'Họ tên', 'Email', 'Số điện thoại', 'Chức vụ', 'Công ty', 'Nguồn mời', ...linkedSubmissionHeaders],
+    widths: [16, 24, 30, 18, 24, 30, 26, ...linkedSubmissionWidths],
   }
 }
 
@@ -266,10 +267,11 @@ export function buildEventRegistrationValues(dataset: EventRegistrationDataset, 
   quarter: string | null
   registered_at: Date
   speaker_question: string | null
+  survey_source_name?: string | null
 }) {
   const contact = dataset === 'webinar'
     ? [row.full_name, row.email, row.phone ?? '', row.position ?? '', row.company_name ?? '', row.speaker_question ?? '']
-    : [row.quarter ?? '', row.full_name, row.email, row.phone ?? '', row.position ?? '', row.company_name ?? '']
+    : [row.quarter ?? '', row.full_name, row.email, row.phone ?? '', row.position ?? '', row.company_name ?? '', row.survey_source_name ?? NO_SURVEY_SOURCE_LABEL]
   return [
     ...contact,
     row.linked_submission_id ? 'Đã khảo sát' : 'Đăng ký riêng',

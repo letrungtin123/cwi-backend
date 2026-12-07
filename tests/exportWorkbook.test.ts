@@ -34,14 +34,21 @@ describe('event registration export columns', () => {
     expect(values[headers.indexOf('Tình trạng')]).toBe('Đăng ký riêng')
   })
 
-  it('exports the Roundtable quarter, phone and company without the Webinar question', () => {
+  it('exports the Roundtable quarter, phone, company and invitation source without the Webinar question', () => {
     const { headers, widths } = eventRegistrationColumns('roundtable')
-    const values = buildEventRegistrationValues('roundtable', { ...registration, quarter: '2026Q4', speaker_question: null })
+    const values = buildEventRegistrationValues('roundtable', { ...registration, quarter: '2026Q4', speaker_question: null, survey_source_name: 'VCCI HCM' })
 
     expect(headers).not.toContain('Câu hỏi cho diễn giả')
     expect(values).toHaveLength(headers.length)
     expect(widths).toHaveLength(headers.length)
-    expect(values.slice(0, 7)).toEqual(['2026Q4', 'Nguyễn Văn An', 'an@company.com', '+84901234567', 'CEO', 'Công ty CWI', 'Đăng ký riêng'])
+    expect(values.slice(0, 8)).toEqual(['2026Q4', 'Nguyễn Văn An', 'an@company.com', '+84901234567', 'CEO', 'Công ty CWI', 'VCCI HCM', 'Đăng ký riêng'])
+  })
+
+  it('labels a Roundtable registration without an invitation source', () => {
+    const { headers } = eventRegistrationColumns('roundtable')
+    const values = buildEventRegistrationValues('roundtable', { ...registration, quarter: '2026Q4', speaker_question: null, survey_source_name: null })
+    expect(values[headers.indexOf('Nguồn mời')]).toBe('Không có')
+    expect(eventRegistrationColumns('webinar').headers).not.toContain('Nguồn mời')
   })
 
   it('leaves contact cells empty for older Roundtable registrations', () => {

@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { randomUUID } from 'node:crypto'
-import { appendFailedEmailFilter, appendLatestReportStatusFilter } from '../admin/adminRepository.js'
+import { appendFailedEmailFilter, appendLatestReportStatusFilter, appendRoundtableSourceFilter, appendSourceFilter } from '../admin/adminQueries.js'
 import type { ExportDataset, ExportFilters, ExportJob, ExportJobRow, ClaimedExportJob } from './exportTypes.js'
 
 type SubmissionExportRow = {
@@ -59,6 +59,8 @@ type RoundtableExportRow = {
   quarter: string | null
   registered_at: Date
   speaker_question: string | null
+  // Roundtable only; always null for Webinar.
+  survey_source_name: string | null
 }
 
 type EventRegistrationTable = 'cwi_roundtable_registrations' | 'cwi_webinar_registrations'
@@ -246,12 +248,7 @@ export class PgExportRepository {
       params.push(filters.roundtableRegistered)
       where.push('s.roundtable_registered = $' + params.length)
     }
-    if (filters.sourceId === 'none') {
-      where.push('s.survey_source_id IS NULL')
-    } else if (filters.sourceId) {
-      params.push(filters.sourceId)
-      where.push('s.survey_source_id = $' + params.length + '::uuid')
-    }
+    appendSourceFilter(where, params, filters.sourceId)
     if (filters.search) {
       params.push('%' + filters.search + '%')
       where.push('(s.full_name ILIKE $' + params.length + ' OR s.email ILIKE $' + params.length + ' OR s.phone ILIKE $' + params.length + ' OR s.position ILIKE $' + params.length + ')')
@@ -347,16 +344,20 @@ export class PgExportRepository {
       params.push(filters.quarter)
       where.push('r.quarter = $' + params.length)
     }
+    if (isRoundtable) appendRoundtableSourceFilter(where, params, filters.sourceId)
     if (filters.search) {
       params.push('%' + filters.search + '%')
       // Mirrors the dashboard list search of each registration type.
       const registrationContact = isRoundtable ? ' OR r.phone ILIKE $' + params.length + ' OR r.company_name ILIKE $' + params.length : ''
       where.push('(r.full_name ILIKE $' + params.length + ' OR r.email ILIKE $' + params.length + ' OR r.position ILIKE $' + params.length + registrationContact + ' OR s.full_name ILIKE $' + params.length + ' OR s.email ILIKE $' + params.length + ' OR s.position ILIKE $' + params.length + ' OR s.phone ILIKE $' + params.length + ')')
     }
-    // Roundtable registrations have a quarter; only Webinar asks a speaker question.
+    // Roundtable registrations have a quarter and an invitation source; only Webinar asks a speaker question.
     const contactColumns = isRoundtable
-      ? 'r.phone, r.company_name, NULL::text AS speaker_question, r.quarter,'
-      : 'r.phone, r.company_name, r.speaker_question, NULL::text AS quarter,'
+      ? 'r.phone, r.company_name, NULL::text AS speaker_question, r.quarter, invitation_source.name AS survey_source_name,'
+      : 'r.phone, r.company_name, r.speaker_question, NULL::text AS quarter, NULL::text AS survey_source_name,'
+    const sourceJoin = isRoundtable
+      ? ['LEFT JOIN public.cwi_survey_sources AS invitation_source ON invitation_source.id = r.survey_source_id']
+      : []
     params.push(batchSize + 1)
     const result = await this.pool.query<RoundtableExportRow>(
       [
@@ -367,6 +368,7 @@ export class PgExportRepository {
         '       s.answers_count AS linked_answers_count, s.submitted_at AS linked_submitted_at,',
         '       report.status AS linked_report_status',
         'FROM public.' + table + ' AS r',
+        ...sourceJoin,
         'LEFT JOIN public.cwi_survey_submissions AS s ON s.id = r.submission_id',
         'LEFT JOIN LATERAL (',
         '  SELECT status FROM public.cwi_report_jobs',

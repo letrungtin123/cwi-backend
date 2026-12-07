@@ -170,6 +170,7 @@ export function createAdminRouter(
         linkStatus: parseRoundtableLinkStatus(req.query.linkStatus),
         quarter: parseQuarter(req.query.quarter),
         search: parseSearch(req.query.search),
+        sourceId: parseSourceFilter(req.query.sourceId),
       })
       res.json({ data })
     } catch (error) {

@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { HttpError } from '../../http/errors.js'
 import { CURRENT_ROUNDTABLE_QUARTER } from './roundtableQuarter.js'
 import { normalizePhoneNumber } from '../shared/phone.js'
+import { SURVEY_LANGUAGES, type SurveyLanguage } from '../survey/surveyQuestions.js'
+import { readSubmittedSurveySourceCode } from '../surveySources/surveySourceCode.js'
 
 export type NormalizedRoundtableRegistration = {
   clientMeta: Record<string, unknown>
@@ -10,12 +12,22 @@ export type NormalizedRoundtableRegistration = {
   email: string
   fullName: string
   idempotencyKey: string | null
+  // Language the registration form was shown in; null when the page did not say (pages
+  // opened before it was sent).
+  language: SurveyLanguage | null
   payloadHash: string
   phone: string
   position: string | null
   quarter: string
+  // Invitation source code the browser remembered (surveySourceCode.ts); null when none or
+  // not a valid code. Never rejects a registration.
+  sourceCode: string | null
   surveySubmissionIdempotencyKey: string | null
 }
+
+// Not part of payloadHash: a retry with the same idempotency key from a page opened before
+// these were sent must still match.
+type HashedRoundtableRegistration = Omit<NormalizedRoundtableRegistration, 'language' | 'payloadHash' | 'sourceCode'>
 
 export type NormalizedRoundtableEmailCheck = {
   email: string
@@ -40,8 +52,11 @@ const rawRoundtableRegistrationSchema = z
     email: z.string().trim().email().max(254),
     fullName: z.string().trim().min(1).max(160),
     idempotencyKey: idempotencyKeySchema.optional(),
+    language: z.enum(SURVEY_LANGUAGES).optional(),
     phone: z.string().trim().min(8).max(32),
     position: z.string().trim().min(1).max(160).optional(),
+    // Any value is accepted; an invalid one becomes null (readSubmittedSurveySourceCode).
+    sourceCode: z.unknown().optional(),
     surveySubmissionIdempotencyKey: idempotencyKeySchema.optional(),
   })
   .strict()
@@ -81,7 +96,7 @@ function normalizePhone(value: string) {
   })
 }
 
-function hashPayload(value: Omit<NormalizedRoundtableRegistration, 'payloadHash'>) {
+function hashPayload(value: HashedRoundtableRegistration) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
@@ -111,7 +126,7 @@ export function normalizeRoundtableRegistration(payload: unknown, headerIdempote
     }
   }
 
-  const normalizedWithoutHash: Omit<NormalizedRoundtableRegistration, 'payloadHash'> = {
+  const normalizedWithoutHash: HashedRoundtableRegistration = {
     clientMeta: raw.clientMeta ?? {},
     companyName: normalizeText(raw.companyName),
     email: normalizeEmail(raw.email),
@@ -125,7 +140,9 @@ export function normalizeRoundtableRegistration(payload: unknown, headerIdempote
 
   return {
     ...normalizedWithoutHash,
+    language: raw.language ?? null,
     payloadHash: hashPayload(normalizedWithoutHash),
+    sourceCode: readSubmittedSurveySourceCode(raw.sourceCode),
   }
 }
 

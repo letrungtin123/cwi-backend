@@ -2,6 +2,7 @@ import type pg from 'pg'
 import { withTransaction } from '../../db/transaction.js'
 import { HttpError } from '../../http/errors.js'
 import { listAdminAudit, writeAdminAudit, type AuditActor, type AuditEntry } from '../audit/adminAuditLog.js'
+import { CURRENT_ROUNDTABLE_QUARTER } from '../roundtable/roundtableQuarter.js'
 
 export const SURVEY_SOURCE_AUDIT_TARGET = 'survey_source'
 
@@ -19,12 +20,17 @@ export type SurveySource = {
   lastSubmittedAt: string | null
   name: string
   note: string | null
+  // CEO Roundtable registrations credited to this source, per Roundtable quarter.
+  roundtableCountsByQuarter: Record<string, RoundtableCounts>
   // Submissions in the selected survey quarter (all quarters when none is selected).
   submissionCount: number
   // submissionCount split by the language the survey was taken in.
   submissionCountsByLanguage: SubmissionCountsByLanguage
   // Submissions per survey quarter, e.g. { "2026Q3": 2, "2026Q4": 5 }.
   submissionCountsByVersion: Record<string, number>
+  // Roundtable registrations in every quarter; a source can only be deleted while this
+  // and totalSubmissionCount are 0.
+  totalRoundtableCount: number
   // Submissions in every quarter; a source can only be deleted while this is 0.
   totalSubmissionCount: number
   updatedAt: string
@@ -35,12 +41,20 @@ export type SurveySource = {
 // not the link that was opened).
 export type SubmissionCountsByLanguage = { en: number; vi: number }
 
+// Roundtable registrations by the language of the registration form. total also counts
+// older registrations whose language is not known, so it can exceed en + vi.
+export type RoundtableCounts = { en: number; total: number; vi: number }
+
 export type SurveySourceList = {
+  // The Roundtable open for registration: every Roundtable link opens it.
+  currentRoundtableQuarter: string
   items: SurveySource[]
   // Submissions in the same quarter that came with no source link.
   unattributedSubmissions: number
   unattributedByLanguage: SubmissionCountsByLanguage
   unattributedByVersion: Record<string, number>
+  // Roundtable registrations without a source, per Roundtable quarter.
+  unattributedRoundtableByQuarter: Record<string, RoundtableCounts>
 }
 
 export type SurveySourceCreate = {
@@ -65,10 +79,12 @@ type SurveySourceRow = {
   last_submitted_at: Date | null
   name: string
   note: string | null
+  roundtable_counts_by_quarter: Record<string, RoundtableCounts> | null
   submission_count: number
   submission_count_en: number
   submission_count_vi: number
   submission_counts_by_version: Record<string, number> | null
+  total_roundtable_count: number
   total_submission_count: number
   updated_at: Date
   updated_by_email: string | null
@@ -80,6 +96,19 @@ export type SurveySourceState = {
   is_active: boolean
   name: string
   note: string | null
+}
+
+// Roundtable registrations per quarter and form language, for the rows matching `where`.
+// Every row counts, like the dashboard Roundtable list that "Xem danh sách" opens.
+function roundtableCountsByQuarterSql(where: string) {
+  return `
+        SELECT quarter_registration.quarter,
+          count(*)::int AS total,
+          count(*) FILTER (WHERE quarter_registration.language = 'en')::int AS en,
+          count(*) FILTER (WHERE quarter_registration.language = 'vi')::int AS vi
+        FROM public.cwi_roundtable_registrations AS quarter_registration
+        WHERE ${where} AND quarter_registration.quarter IS NOT NULL
+        GROUP BY quarter_registration.quarter`
 }
 
 const sourceSelect = `
@@ -112,7 +141,16 @@ const sourceSelect = `
         WHERE version_submission.survey_source_id = source.id
         GROUP BY version_submission.survey_version
       ) AS per_version
-    ) AS submission_counts_by_version
+    ) AS submission_counts_by_version,
+    (
+      SELECT count(*)::int
+      FROM public.cwi_roundtable_registrations AS every_registration
+      WHERE every_registration.survey_source_id = source.id
+    ) AS total_roundtable_count,
+    (
+      SELECT jsonb_object_agg(per_quarter.quarter, jsonb_build_object('en', per_quarter.en, 'total', per_quarter.total, 'vi', per_quarter.vi))
+      FROM (${roundtableCountsByQuarterSql('quarter_registration.survey_source_id = source.id')}) AS per_quarter
+    ) AS roundtable_counts_by_quarter
   FROM public.cwi_survey_sources AS source
   LEFT JOIN public.cwi_admin_users AS creator ON creator.id = source.created_by_admin_id
   LEFT JOIN public.cwi_admin_users AS updater ON updater.id = source.updated_by_admin_id
@@ -137,9 +175,11 @@ function mapSource(row: SurveySourceRow): SurveySource {
     lastSubmittedAt: row.last_submitted_at ? row.last_submitted_at.toISOString() : null,
     name: row.name,
     note: row.note,
+    roundtableCountsByQuarter: row.roundtable_counts_by_quarter ?? {},
     submissionCount: row.submission_count,
     submissionCountsByLanguage: { en: row.submission_count_en, vi: row.submission_count_vi },
     submissionCountsByVersion: row.submission_counts_by_version ?? {},
+    totalRoundtableCount: row.total_roundtable_count,
     totalSubmissionCount: row.total_submission_count,
     updatedAt: row.updated_at.toISOString(),
     updatedBy: person(row.updated_by_name, row.updated_by_email),
@@ -168,14 +208,14 @@ function sourceNotFound() {
 }
 
 function sourceInUse() {
-  return new HttpError(409, 'survey_source_in_use', 'Nguồn này đã có người nộp khảo sát nên không xóa được. Bạn có thể bấm Ngưng.')
+  return new HttpError(409, 'survey_source_in_use', 'Nguồn này đã có người nộp khảo sát hoặc đăng ký Roundtable nên không xóa được. Bạn có thể bấm Ngưng.')
 }
 
 export class PgSurveySourceRepository {
   constructor(private readonly pool: pg.Pool) {}
 
   async list(surveyVersion: string | null): Promise<SurveySourceList> {
-    const [sources, unattributed, unattributedByVersion] = await Promise.all([
+    const [sources, unattributed, unattributedByVersion, unattributedRoundtable] = await Promise.all([
       this.pool.query<SurveySourceRow>(
         `${sourceSelect}
         ${sourceGroupBy}
@@ -197,11 +237,18 @@ export class PgSurveySourceRepository {
         WHERE survey_source_id IS NULL
         GROUP BY survey_version`,
       ),
+      this.pool.query<RoundtableCounts & { quarter: string }>(
+        roundtableCountsByQuarterSql('quarter_registration.survey_source_id IS NULL'),
+      ),
     ])
     return {
+      currentRoundtableQuarter: CURRENT_ROUNDTABLE_QUARTER,
       items: sources.rows.map(mapSource),
       unattributedByLanguage: { en: unattributed.rows[0]?.en ?? 0, vi: unattributed.rows[0]?.vi ?? 0 },
       unattributedByVersion: Object.fromEntries(unattributedByVersion.rows.map((row) => [row.survey_version, row.total])),
+      unattributedRoundtableByQuarter: Object.fromEntries(
+        unattributedRoundtable.rows.map((row) => [row.quarter, { en: row.en, total: row.total, vi: row.vi }]),
+      ),
       unattributedSubmissions: unattributed.rows[0]?.total ?? 0,
     }
   }
@@ -278,9 +325,9 @@ export class PgSurveySourceRepository {
     return this.getById(id)
   }
 
-  // Only a source without any submission can be deleted; the foreign key
-  // (ON DELETE RESTRICT) also refuses it if a submission arrives meanwhile. The
-  // audit log keeps its code and name.
+  // Only a source without any submission or Roundtable registration can be deleted;
+  // the foreign keys (ON DELETE RESTRICT) also refuse it if one arrives meanwhile.
+  // The audit log keeps its code and name.
   async delete(id: string, actor: AuditActor): Promise<void> {
     try {
       await withTransaction(this.pool, async (client) => {
@@ -293,7 +340,8 @@ export class PgSurveySourceRepository {
         const result = await client.query(
           `DELETE FROM public.cwi_survey_sources AS source
           WHERE source.id = $1
-            AND NOT EXISTS (SELECT 1 FROM public.cwi_survey_submissions AS s WHERE s.survey_source_id = source.id)`,
+            AND NOT EXISTS (SELECT 1 FROM public.cwi_survey_submissions AS s WHERE s.survey_source_id = source.id)
+            AND NOT EXISTS (SELECT 1 FROM public.cwi_roundtable_registrations AS r WHERE r.survey_source_id = source.id)`,
           [id],
         )
         if (!result.rowCount) throw sourceInUse()

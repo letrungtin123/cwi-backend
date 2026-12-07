@@ -272,12 +272,21 @@ export class PgRoundtableRepository implements RoundtableRepository {
           linked_at,
           quarter,
           phone,
-          company_name
+          company_name,
+          survey_source_id,
+          language
         )
         VALUES (
           $1, true, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb,
           CASE WHEN $1::uuid IS NULL THEN NULL ELSE now() END,
-          $12, $13, $14
+          $12, $13, $14,
+          -- The source the browser remembered (an unknown or disabled code counts for none),
+          -- else the source of the survey submission it is linked to.
+          COALESCE(
+            (SELECT source.id FROM public.cwi_survey_sources AS source WHERE source.code = $15 AND source.is_active),
+            (SELECT linked.survey_source_id FROM public.cwi_survey_submissions AS linked WHERE linked.id = $1::uuid)
+          ),
+          COALESCE($16::text, (SELECT linked.language FROM public.cwi_survey_submissions AS linked WHERE linked.id = $1::uuid))
         )
         RETURNING id, registered_at, submission_id
         `,
@@ -292,10 +301,13 @@ export class PgRoundtableRepository implements RoundtableRepository {
           meta.source,
           meta.clientIpHash,
           meta.userAgent,
-          JSON.stringify(input.clientMeta),
+          // The received code is kept with the client details even when it matches no source.
+          JSON.stringify(input.sourceCode ? { ...input.clientMeta, surveySourceCode: input.sourceCode } : input.clientMeta),
           input.quarter,
           input.phone,
           input.companyName,
+          input.sourceCode,
+          input.language,
         ],
       )
 

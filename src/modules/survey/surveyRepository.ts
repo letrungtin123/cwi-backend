@@ -261,9 +261,16 @@ export class PgSurveyRepository implements SurveyRepository {
             linked_at,
             quarter,
             phone,
-            company_name
+            company_name,
+            survey_source_id,
+            language
           )
-          VALUES ($1, true, $2, $3, $4, $5, $6, $7, $8::jsonb, now(), $9, $10, $11)
+          VALUES (
+            $1, true, $2, $3, $4, $5, $6, $7, $8::jsonb, now(), $9, $10, $11,
+            -- Registered together with the submission: same invitation source and language.
+            (SELECT submission.survey_source_id FROM public.cwi_survey_submissions AS submission WHERE submission.id = $1),
+            $12
+          )
           `,
           [
             submission.id,
@@ -277,6 +284,7 @@ export class PgSurveyRepository implements SurveyRepository {
             input.surveyVersion,
             input.participant.phone,
             input.participant.companyName,
+            input.language,
           ],
         )
         await syncSurveyRoundtableFlags(client, input.participant.email, input.surveyVersion)

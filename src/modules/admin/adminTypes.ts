@@ -125,6 +125,10 @@ export type RoundtableRegistrationListItem = {
   email: string
   fullName: string
   id: string
+  // Invitation source ("nguồn mời"); always null for Webinar registrations.
+  invitationSource: { id: string; name: string } | null
+  // Language the registration form was shown in; null when not known (older rows, Webinar).
+  language: 'vi' | 'en' | null
   linkedSubmission: RoundtableSubmissionSummary | null
   phone: string | null
   position: string | null
@@ -150,6 +154,8 @@ export type RoundtableRegistrationFilters = {
   // Applied to Roundtable only; Webinar registrations have no quarter.
   quarter?: string | null
   search: string | null
+  // Roundtable only: an invitation source id, or 'none' for registrations without one.
+  sourceId?: SubmissionSourceFilter | null
 }
 
 export type RoundtableRegistrationStats = {
