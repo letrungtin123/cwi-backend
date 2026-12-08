@@ -174,7 +174,7 @@ function addOverview(workbook: ExcelJS.stream.xlsx.WorkbookWriter, job: ClaimedE
     ...(job.dataset === 'roundtable' ? [['Quý Roundtable', filters.quarter ?? 'Tất cả quý'] as CellValue[]] : []),
     ...(job.dataset !== 'webinar' ? [['Nguồn mời', sourceFilterLabel] as CellValue[]] : []),
     ...(job.dataset === 'submissions' ? [['Đăng ký Roundtable', filters.roundtableRegistered === undefined ? 'Tất cả' : yesNo(filters.roundtableRegistered)] as CellValue[]] : []),
-    ['Tình trạng liên kết', filters.linkStatus === undefined ? 'Tất cả' : filters.linkStatus === 'linked' ? 'Đã khảo sát' : 'Đăng ký riêng'],
+    ['Tình trạng khảo sát', filters.linkStatus === undefined ? 'Tất cả' : filters.linkStatus === 'linked' ? 'Đã khảo sát' : 'Chưa khảo sát'],
     ['Từ khóa tìm kiếm', filters.search ? sanitizeExcelCell(filters.search) : 'Không lọc'],
   ]
   rows.forEach((values, index) => {
@@ -274,7 +274,7 @@ export function buildEventRegistrationValues(dataset: EventRegistrationDataset, 
     : [row.quarter ?? '', row.full_name, row.email, row.phone ?? '', row.position ?? '', row.company_name ?? '', row.survey_source_name ?? NO_SURVEY_SOURCE_LABEL]
   return [
     ...contact,
-    row.linked_submission_id ? 'Đã khảo sát' : 'Đăng ký riêng',
+    row.linked_submission_id ? 'Đã khảo sát' : 'Chưa khảo sát',
     row.registered_at,
     row.linked_submission_id ? statusLabel(row.linked_submission_status) : 'Chưa có lượt gửi',
     row.linked_submission_id ? reportLabel(row.linked_report_status) : 'Không áp dụng',

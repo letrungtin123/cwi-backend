@@ -31,7 +31,8 @@ describe('event registration export columns', () => {
     expect(values[headers.indexOf('Số điện thoại')]).toBe('+84901234567')
     expect(values[headers.indexOf('Công ty')]).toBe('Công ty CWI')
     expect(values[headers.indexOf('Câu hỏi cho diễn giả')]).toBe('CEO nên bắt đầu từ đâu?')
-    expect(values[headers.indexOf('Tình trạng')]).toBe('Đăng ký riêng')
+    expect(values[headers.indexOf('Tình trạng')]).toBe('Chưa khảo sát')
+    expect(buildEventRegistrationValues('webinar', { ...registration, linked_submission_id: 'submission-1' })[headers.indexOf('Tình trạng')]).toBe('Đã khảo sát')
   })
 
   it('exports the Roundtable quarter, phone, company and invitation source without the Webinar question', () => {
@@ -41,7 +42,7 @@ describe('event registration export columns', () => {
     expect(headers).not.toContain('Câu hỏi cho diễn giả')
     expect(values).toHaveLength(headers.length)
     expect(widths).toHaveLength(headers.length)
-    expect(values.slice(0, 8)).toEqual(['2026Q4', 'Nguyễn Văn An', 'an@company.com', '+84901234567', 'CEO', 'Công ty CWI', 'VCCI HCM', 'Đăng ký riêng'])
+    expect(values.slice(0, 8)).toEqual(['2026Q4', 'Nguyễn Văn An', 'an@company.com', '+84901234567', 'CEO', 'Công ty CWI', 'VCCI HCM', 'Chưa khảo sát'])
   })
 
   it('labels a Roundtable registration without an invitation source', () => {
